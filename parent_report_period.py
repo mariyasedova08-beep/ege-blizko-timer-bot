@@ -115,6 +115,24 @@ def handle_action(admin, payload):
         action=payload.get("action")
         owner=int(admin._admin_id())
         archive=os.environ.get("PARENT_REPORT_ARCHIVE")
+        if action in {"parent_report_test_send","parent_report_parent_send"}:
+            from parent_report_delivery import queue,recipients
+            from contextlib import closing
+            from parent_report_archive import connect
+            if not archive or os.environ.get("PARENT_REPORT_TEST_SEND")!="1":
+                return {"ok":False,"error":"delivery_disabled"}
+            draft_id=str(payload["draft_id"])
+            digest=str(payload["digest"])
+            with closing(connect(archive)) as conn:
+                row=conn.execute("SELECT student FROM drafts WHERE id=? AND owner=?",(draft_id,owner)).fetchone()
+            if not row:
+                raise ValueError("unknown draft")
+            kind="test" if action=="parent_report_test_send" else "parent"
+            if kind=="parent" and os.environ.get("PARENT_REPORT_PARENT_SEND")!="1":
+                return {"ok":False,"error":"parent_delivery_disabled"}
+            targets=[owner] if kind=="test" else recipients(admin,row[0])
+            count=queue(archive,owner,draft_id,digest,targets,kind,payload.get("confirmed"))
+            return {"ok":True,"queued":count}
         if action in {"parent_report_batch","parent_report_saved_pdf","parent_report_approve"}:
             if not archive:
                 return {"ok":False,"error":"private_archive_not_configured"}
