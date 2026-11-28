@@ -108,6 +108,35 @@ def collect(admin, student_id, start, end, comment=""):
 
 def handle_action(admin, payload):
     try:
+        import os
+        import base64
+        from parent_report_drafts import render_pdf
+        from parent_report_archive import save, get, approve
+        action=payload.get("action")
+        owner=int(admin._admin_id())
+        archive=os.environ.get("PARENT_REPORT_ARCHIVE")
+        if action in {"parent_report_batch","parent_report_saved_pdf","parent_report_approve"}:
+            if not archive:
+                return {"ok":False,"error":"private_archive_not_configured"}
+            if action=="parent_report_saved_pdf":
+                pdf,digest,approved=get(archive,owner,str(payload["draft_id"]))
+                return {"ok":True,"pdf":base64.b64encode(pdf).decode("ascii"),"digest":digest,"approved":bool(approved)}
+            if action=="parent_report_approve":
+                return {"ok":True,"draft":approve(archive,owner,str(payload["draft_id"]),str(payload["digest"]),payload.get("confirmed"))}
+            ids=payload["student_ids"]
+            if not isinstance(ids,list) or not 1<=len(ids)<=30 or any(type(i) is not int for i in ids):
+                raise ValueError("invalid batch")
+            start=date.fromisoformat(payload["start"])
+            end=date.fromisoformat(payload["end"])
+            font=os.environ.get("PARENT_REPORT_FONT","/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+            results=[]
+            for sid in dict.fromkeys(ids):
+                try:
+                    report=collect(admin,sid,start,end)
+                    results.append(save(archive,owner,report,render_pdf(report,font)))
+                except Exception:
+                    results.append({"student_id":sid,"error":"draft_unavailable"})
+            return {"ok":True,"drafts":results,"delivery_enabled":False}
         sid=int(payload["student_id"])
         start=date.fromisoformat(payload["start"])
         end=date.fromisoformat(payload["end"])
