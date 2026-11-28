@@ -1240,7 +1240,7 @@ def _view(name):
 def _action(payload):
     action_name = str(payload.get("action") or "")
 
-    if action_name in {"parent_report_preview", "parent_report_pdf", "parent_report_batch", "parent_report_saved_pdf", "parent_report_approve", "parent_report_test_send", "parent_report_parent_send"}:
+    if action_name in {"parent_report_preview", "parent_report_pdf", "parent_report_batch", "parent_report_saved_pdf", "parent_report_approve", "parent_report_test_send", "parent_report_parent_send", "parent_report_archive_list", "parent_report_save"}:
         import sys
         from parent_report_period import handle_action
         return handle_action(sys.modules[__name__], payload)
