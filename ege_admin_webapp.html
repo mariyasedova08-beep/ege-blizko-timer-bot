@@ -126,7 +126,7 @@ function renderParentReports(d){
     '<label>По <input id="pr-end" type="date" value="'+esc(d.today)+'" max="'+esc(d.today)+'"></label>'+
     '<label>Заключение преподавателя<textarea id="pr-comment" maxlength="4000" rows="5" style="width:100%"></textarea></label>'+
     '<button class="action" id="pr-preview" onclick="previewParentReport()">Собрать черновик</button>'+
-    '<button class="action" id="pr-pdf" onclick="downloadParentReport()">Скачать черновик PDF</button><button class="action" id="pr-batch" onclick="batchParentReports()">Сформировать черновики всех учеников</button><div id="pr-batch-result"></div><div id="pr-result" aria-live="polite"></div></div></div>';
+    '<button class="action" id="pr-pdf" onclick="downloadParentReport()">Скачать черновик PDF</button><button class="action" id="pr-batch" onclick="batchParentReports()">Сформировать черновики всех учеников</button><button class="action" onclick="saveEditedReport()">Сохранить индивидуальный черновик</button><button class="action" onclick="openReportArchive()">Открыть архив</button><div id="pr-batch-result"></div><div id="pr-result" aria-live="polite"></div></div></div>';
 }
 async function batchParentReports(){
   var button=document.getElementById('pr-batch'),target=document.getElementById('pr-batch-result');
@@ -136,33 +136,57 @@ async function batchParentReports(){
   try{
     var p=await action({action:'parent_report_batch',student_ids:ids,start:document.getElementById('pr-start').value,end:document.getElementById('pr-end').value});
     target.replaceChildren();
-    p.drafts.forEach(function(d){
+    renderArchivedDrafts(p.drafts,target);
+  }catch(e){target.textContent='Архив недоступен или период неверен. Рассылка отключена.';}
+  finally{button.disabled=false;}
+}
+function renderArchivedDrafts(drafts,target){
+    target.replaceChildren();
+    drafts.forEach(function(d){
       var row=document.createElement('div'),label=document.createElement('p');
       var option=Array.from(document.getElementById('pr-student').options).find(function(x){return Number(x.value)===d.student_id;});
-      label.textContent=(option?option.textContent:'Ученик')+(d.error?' — не сформирован':' — черновик готов');
+      label.textContent=(option?option.textContent:'Ученик')+(d.start?' · '+d.start+' — '+d.end:'')+(d.error?' — не сформирован':' — черновик готов');
       row.appendChild(label);target.appendChild(row);
       if(d.error)return;
       var view=document.createElement('button'),approve=document.createElement('button');
       view.className=approve.className='action';view.textContent='Посмотреть сохранённый PDF';approve.textContent='Утвердить эту версию';approve.disabled=true;
-      row.append(view,approve);
+      var test=document.createElement('button'),send=document.createElement('button');
+      test.className=send.className='action';test.textContent='Отправить пробный PDF мне';send.textContent='Отправить утверждённый PDF родителям';
+      test.disabled=true;send.disabled=true;row.append(view,approve,test,send);
+      async function requestDelivery(kind,btn){
+        if(!window.confirm(kind==='test'?'Отправить этот сохранённый PDF только преподавателю?':'Подтверждаешь отправку этого PDF действующим привязанным родителям?'))return;
+        btn.disabled=true;
+        try{var p=await action({action:kind==='test'?'parent_report_test_send':'parent_report_parent_send',draft_id:d.id,digest:d.digest,confirmed:true});btn.textContent=p.queued?'Поставлено в очередь':'Уже поставлено ранее';}
+        catch(e){btn.disabled=false;label.textContent='Доставка недоступна или нет активных получателей.';}
+      }
+      test.onclick=function(){return requestDelivery('test',test);};
+      send.onclick=function(){return requestDelivery('parent',send);};
       view.onclick=async function(){
         try{
           var p=await action({action:'parent_report_saved_pdf',draft_id:d.id});
           if(p.digest!==d.digest)throw Error('version');
           var url=URL.createObjectURL(new Blob([Uint8Array.from(atob(p.pdf),function(ch){return ch.charCodeAt(0);})],{type:'application/pdf'}));
           var link=document.createElement('a');link.href=url;link.download='EGE_BLIZKO_report_draft.pdf';document.body.appendChild(link);link.click();link.remove();
-          setTimeout(function(){URL.revokeObjectURL(url);},60000);approve.disabled=false;
+          setTimeout(function(){URL.revokeObjectURL(url);},60000);approve.disabled=!!p.approved;test.disabled=false;send.disabled=!p.approved;
         }catch(e){label.textContent='Не удалось получить сохранённый PDF';}
       };
       approve.onclick=async function(){
         if(!window.confirm('Подтверждаешь, что проверила именно этот PDF? Отправка родителям не выполняется.'))return;
         approve.disabled=true;
-        try{await action({action:'parent_report_approve',draft_id:d.id,digest:d.digest,confirmed:true});approve.textContent='Утверждено';}
+        try{await action({action:'parent_report_approve',draft_id:d.id,digest:d.digest,confirmed:true});approve.textContent='Утверждено';send.disabled=false;}
         catch(e){approve.disabled=false;approve.textContent='Повторить утверждение';}
       };
     });
-  }catch(e){target.textContent='Архив недоступен или период неверен. Рассылка отключена.';}
-  finally{button.disabled=false;}
+}
+async function openReportArchive(){
+    var target=document.getElementById('pr-batch-result');
+    try{var p=await action({action:'parent_report_archive_list'});renderArchivedDrafts(p.drafts,target);}
+    catch(e){target.textContent='Закрытый архив недоступен.';}
+}
+async function saveEditedReport(){
+    var target=document.getElementById('pr-batch-result');
+    try{var p=await action({action:'parent_report_save',student_id:document.getElementById('pr-student').value,start:document.getElementById('pr-start').value,end:document.getElementById('pr-end').value,comment:document.getElementById('pr-comment').value});renderArchivedDrafts([p.draft],target);}
+    catch(e){target.textContent='Не удалось сохранить черновик.';}
 }
 async function downloadParentReport(){
   var target=document.getElementById('pr-result'),button=document.getElementById('pr-pdf');
