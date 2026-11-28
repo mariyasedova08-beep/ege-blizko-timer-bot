@@ -56,6 +56,7 @@ def collect(admin, student_id, start, end, comment=""):
     with closing(sqlite3.connect(db_uri, uri=True)) as conn:
         records = conn.execute("""SELECT id,student_name,event_name,event_date,primary_score,secondary_score,tasks_json
             FROM probnik_results WHERE primary_score IS NOT NULL OR secondary_score IS NOT NULL ORDER BY id""").fetchall()
+        submissions=conn.execute("SELECT received_at,user_id,lower(user_email),lesson_id,lesson_name FROM homework_submissions").fetchall()
     exams = {}
     for rid,name,event,event_date,primary,secondary,tasks_json in records:
         d=day(event_date)
@@ -74,23 +75,31 @@ def collect(admin, student_id, start, end, comment=""):
     # Current CoreApp matching is reused; timestamps and missing assignments need validation.
     core_id=str(student[4] or "").strip()
     email_norm=admin.live79.live31._norm(str(student[3] or ""))
-    homework=[]
-    for a in admin._homework_assignments_snapshot():
-        due=a["due_date"]
-        done=bool((core_id and core_id in a["done_ids"]) or (email_norm and email_norm in a["done_emails"]))
-        homework.append({"lesson":a["source_no"],"due_date":due.isoformat(),"done":done,"overdue":not done and due < today})
+    from parent_report_homework import evaluate
+    assignments=[]
+    for source_no,source_date in enumerate(admin.deadlines._course_dates(),1):
+        if source_date>end:
+            continue
+        due=admin.deadlines.due_lesson_for_source(source_date)
+        if due:
+            assignments.append({"lesson":source_no,"source_date":source_date,"due_date":due[0],"due_no":due[1]})
+    homework=evaluate(assignments,submissions,core_id,email_norm,admin.live79.live31._norm,
+                      admin.deadlines._explicit_match,end,admin.bot.TIMEZONE)
     detail={"id":student_id,"name":admin.live34._shown_name(student),
             "attendance_history":admin._attendance_by_student().get(student_id,[]),
             "homework_history":homework,"probnik":{"history":exams}}
     report=build_draft(detail,start,end,comment)
     report["exams"]=exams
+    report["homework_status"]=[r for r in homework if start<=day(r["due_date"])<=end]
+    report["homework"]["recorded"]=sum(r["status"]!="unknown" for r in report["homework_status"])
+    report["homework"]["done_now"]=sum(r["done"] for r in report["homework_status"])
     trainers=admin._trainer_rows_for_student(student[5])
     report["trainers_period"]=summarize_trainers(trainers,start,end)
-    report["monthly"]=monthly_summary(detail["attendance_history"],homework,trainers,start,end)
+    report["monthly"]=monthly_summary(detail["attendance_history"],[r for r in homework if r["status"]!="unknown"],trainers,start,end)
     report["trainer_linked"]=student[5] is not None
     report["warnings"]=[
-        "ДЗ: текущий статус, не историческая сдача на конец периода. Каталог может не включать задания без зарегистрированных сдач.",
-        "Задолженности предварительные: требуется сверка с CoreApp.",
+        "ДЗ: дата получения события CoreApp, не обязательно фактическая дата сдачи. Сравнение по календарному дню, не часу. Неоднозначные и неподтверждённые задания исключены из долгов.",
+        "Задолженности предварительные: нет подтверждённой сдачи к концу периода; требуется сверка с CoreApp.",
         "Пробники: все найденные и однозначно сопоставленные результаты; повтор одной даты и названия заменён последней записью.",
         "Тренажёры: доступные записи завершённых сессий по привязанному Telegram; возможны отсутствующие источники.",
         "Итоговые работы и индивидуальные ученики вне текущего списка пока не подключены."
