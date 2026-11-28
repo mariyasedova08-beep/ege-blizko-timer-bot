@@ -32,8 +32,11 @@ jobs:
           set -Eeuo pipefail
           python3 -m py_compile deploy/ege-sealed-source-diff.py
           python3 -m unittest discover -s tests -p 'test_ege_sealed_source_diff.py' -v
-          echo "fe1f46e8f15ae494bef7280ab5491bf3a243a9e5c7c124bbc294bdf462754d6b  deploy/sealed-audit-public-cert.crt" | sha256sum --check --status
+          echo "2af357588a24cf342880c06612900ec4f5a75fcb52a2e0cee5c1ba8cfa2abd17  deploy/sealed-audit-public-cert.crt" | sha256sum --check --status
           openssl x509 -in deploy/sealed-audit-public-cert.crt -checkend 0 -noout
+          if ! openssl x509 -in deploy/sealed-audit-public-cert.crt -checkend 2592000 -noout; then
+            echo "::warning::Audit certificate expires within 30 days"
+          fi
           echo RECIPIENT_CERTIFICATE_PINNED
 
       - name: Read and compare files ON VPS, transfer ciphertext only
