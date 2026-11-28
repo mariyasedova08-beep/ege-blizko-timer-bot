@@ -1214,6 +1214,12 @@ def _view(name):
     if name.startswith("student:"):
         detail = _student_detail_payload(name.split(":", 1)[1])
         return detail
+    if name == "parent_reports":
+        from datetime import date
+        today = datetime.now(bot.TIMEZONE).date()
+        return {"students": [{"id": int(s[0]), "name": live34._shown_name(s)}
+                             for s in live34._student_rows()],
+                "today": today.isoformat(), "start": today.replace(day=1).isoformat()}
     if name == "attention":
         return {"items": _attention_rows()}
     if name == "payments":
@@ -1233,6 +1239,11 @@ def _view(name):
 
 def _action(payload):
     action_name = str(payload.get("action") or "")
+
+    if action_name == "parent_report_preview":
+        import sys
+        from parent_report_period import handle_action
+        return handle_action(sys.modules[__name__], payload)
 
     if action_name == "kulek_draw":
         month = str(payload.get("month") or kulek_rewards._month_key())
