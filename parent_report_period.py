@@ -1,0 +1,90 @@
+"""Read-only period adapter for the existing administrator WebApp.
+All access is via the authenticated admin action. No delivery or persistence.
+"""
+import sqlite3
+from datetime import date, datetime, timedelta
+from collections import defaultdict
+from contextlib import closing
+from pathlib import Path
+from parent_report_drafts import build_draft, day
+
+def summarize_trainers(rows, start, end):
+    groups = defaultdict(lambda: {"sessions":0,"total":0,"correct":0})
+    for row in rows:
+        d = day(row.get("finished_at"))
+        if d is None or not start <= d <= end:
+            continue
+        group = groups[str(row.get("trainer") or "Тренажёр")]
+        group["sessions"] += 1
+        group["total"] += int(row.get("total") or 0)
+        group["correct"] += int(row.get("correct") or 0)
+    return [{"trainer": name, **values, "accuracy":round(100*values["correct"]/values["total"],1) if values["total"] else None}
+            for name,values in sorted(groups.items())]
+
+def collect(admin, student_id, start, end, comment=""):
+    today = datetime.now(admin.bot.TIMEZONE).date()
+    if type(start) is not date or type(end) is not date or start > end or end > today or (end-start).days > 366:
+        raise ValueError("invalid_period")
+    students = admin.live34._student_rows()
+    student = next((s for s in students if int(s[0]) == student_id), None)
+    if student is None:
+        raise ValueError("unknown_student")
+    # Use canonical matching logic; do not guess names or disclose unmatched rows.
+    db_uri = Path(admin.bot.COREAPP_DB_PATH).resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(db_uri, uri=True)) as conn:
+        records = conn.execute("""SELECT id,student_name,event_name,event_date,primary_score,secondary_score,tasks_json
+            FROM probnik_results WHERE primary_score IS NOT NULL OR secondary_score IS NOT NULL ORDER BY id""").fetchall()
+    exams = {}
+    for rid,name,event,event_date,primary,secondary,tasks_json in records:
+        d=day(event_date)
+        if d is None or not start <= d <= end:
+            continue
+        match=admin.live56.unique_probnik_student_match(name,students)
+        if not match or int(match[0]) != student_id:
+            continue
+        scores=admin._task_scores(tasks_json)
+        tasks={str(i):scores[str(i)] for i in range(1,35) if str(i) in scores}
+        exams[(d,str(event or "Пробник"))]={"date":d.isoformat(),"event":str(event or "Пробник"),
+            "primary":admin._num(primary),"secondary":admin._num(secondary),"tasks":tasks,
+            "score":admin._num(secondary if secondary is not None else primary),
+            "score_kind":"secondary" if secondary is not None else "primary"}
+    exams=list(v for k,v in sorted(exams.items()))
+    # Current CoreApp matching is reused; timestamps and missing assignments need validation.
+    core_id=str(student[4] or "").strip()
+    email_norm=admin.live79.live31._norm(str(student[3] or ""))
+    homework=[]
+    for a in admin._homework_assignments_snapshot():
+        due=a["due_date"]
+        done=bool((core_id and core_id in a["done_ids"]) or (email_norm and email_norm in a["done_emails"]))
+        homework.append({"lesson":a["source_no"],"due_date":due.isoformat(),"done":done,"overdue":not done and due < today})
+    detail={"id":student_id,"name":admin.live34._shown_name(student),
+            "attendance_history":admin._attendance_by_student().get(student_id,[]),
+            "homework_history":homework,"probnik":{"history":exams}}
+    report=build_draft(detail,start,end,comment)
+    report["exams"]=exams
+    report["trainers_period"]=summarize_trainers(admin._trainer_rows_for_student(student[5]),start,end)
+    report["trainer_linked"]=student[5] is not None
+    report["warnings"]=[
+        "ДЗ: текущий статус, не историческая сдача на конец периода. Каталог может не включать задания без зарегистрированных сдач.",
+        "Задолженности предварительные: требуется сверка с CoreApp.",
+        "Пробники: все найденные и однозначно сопоставленные результаты; повтор одной даты и названия заменён последней записью.",
+        "Тренажёры: доступные записи завершённых сессий по привязанному Telegram; возможны отсутствующие источники.",
+        "Итоговые работы и индивидуальные ученики вне текущего списка пока не подключены."
+    ]
+    return report
+
+def handle_action(admin, payload):
+    try:
+        sid=int(payload["student_id"])
+        start=date.fromisoformat(payload["start"])
+        end=date.fromisoformat(payload["end"])
+        comment=str(payload.get("comment") or "")
+        if len(comment)>4000:
+            raise ValueError("comment_too_long")
+        result=collect(admin,sid,start,end,comment)
+        return {"ok":True,"report":result}
+    except (ValueError,KeyError,TypeError):
+        return {"ok":False,"error":"invalid_report_request"}
+    except Exception:
+        # Avoid leaking database details, student names or comments into logs.
+        return {"ok":False,"error":"report_source_unavailable"}
