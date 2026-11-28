@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - parent_report_drafts.py
+      - parent_report_period.py
+      - ege_admin_webapp.py
+      - ege_admin_webapp.html
+      - tests/test_parent_report_period.py
       - tests/test_parent_report_drafts.py
       - .github/workflows/parent-report-drafts-ci.yml
 permissions:
@@ -20,4 +24,12 @@ jobs:
           python-version: '3.11'
       - run: sudo apt-get update && sudo apt-get install -y fonts-dejavu-core
       - run: python -m pip install reportlab pypdf
-      - run: python -m unittest discover -s tests -p test_parent_report_drafts.py -v
+      - run: python -m unittest discover -s tests -p 'test_parent_report_*.py' -v
+
+      - run: |
+          python - <<'PY'
+          from pathlib import Path
+          html = Path('ege_admin_webapp.html').read_text()
+          Path('/tmp/admin.js').write_text(html.split('<script>')[1].split('</script>')[0])
+          PY
+          node --check /tmp/admin.js
