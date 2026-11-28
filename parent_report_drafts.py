@@ -73,31 +73,32 @@ def render_pdf(report, font_path):
     add("ЕГЭ БЛИЗКО · Черновик отчёта", title)
     add(report["name"], title)
     add(report["start"]+" — "+report["end"])
-    add("Посещаемость", section)
-    a=report["attendance"]
-    add(f"Присутствовал(а): {a['present']}; пропуски: {a['absent']}; другие отметки: {a['other']}" if sum(a.values()) else "Нет доступных отметок за период.")
-    for r in report["absences"]:
-        add(f"{r['date']} — урок №{r['lesson']}")
-    add("Домашние задания", section)
-    h=report["homework"]
-    add(f"Выполнено по доступным данным: {h['done_now']} из {h['recorded']} учтённых работ" if h["recorded"] else "Нет доступных записей о ДЗ за период.")
-    if "homework_status" in report:
-        counts=Counter(r["status"] for r in report["homework_status"])
-        add(f"Вовремя: {counts['on_time']}; позднее: {counts['late']}; в процессе: {counts['pending']}; требуют проверки: {counts['unknown']}")
-    for r in report["unconfirmed_debts"]:
-        add(f"Предварительный долг: урок №{r['lesson']}, срок {r['due_date']}")
-    if report.get("monthly"):
-        add("Динамика по месяцам", section)
-        rows=[["Месяц","Посетил / пропустил","ДЗ сейчас","Тренировки"]]
-        for m in report["monthly"]:
-            rows.append([m["month"],f"{m['present']} / {m['absent']}" if m["present"]+m["absent"]+m["other"] else "—",
-                         f"{m['homework_done_now']} / {m['homework_recorded']}" if m["homework_recorded"] else "—",
-                         str(m["trainer_sessions"]) if report.get("trainer_linked") else "—"])
-        table=Table(rows,colWidths=[78,157,112,100],repeatRows=1)
-        table.setStyle(TableStyle([("FONTNAME",(0,0),(-1,-1),"ParentReport"),("FONTSIZE",(0,0),(-1,-1),9),
-            ("BACKGROUND",(0,0),(-1,0),HexColor("#F4DFE7")),("BOTTOMPADDING",(0,0),(-1,-1),8),
-            ("LINEBELOW",(0,0),(-1,-1),0.3,HexColor("#E9D9DF"))]))
-        story.append(table)
+    if not report.get("individual"):
+        add("Посещаемость", section)
+        a=report["attendance"]
+        add(f"Присутствовал(а): {a['present']}; пропуски: {a['absent']}; другие отметки: {a['other']}" if sum(a.values()) else "Нет доступных отметок за период.")
+        for r in report["absences"]:
+            add(f"{r['date']} — урок №{r['lesson']}")
+        add("Домашние задания", section)
+        h=report["homework"]
+        add(f"Выполнено по доступным данным: {h['done_now']} из {h['recorded']} учтённых работ" if h["recorded"] else "Нет доступных записей о ДЗ за период.")
+        if "homework_status" in report:
+            counts=Counter(r["status"] for r in report["homework_status"])
+            add(f"Вовремя: {counts['on_time']}; позднее: {counts['late']}; в процессе: {counts['pending']}; требуют проверки: {counts['unknown']}")
+        for r in report["unconfirmed_debts"]:
+            add(f"Предварительный долг: урок №{r['lesson']}, срок {r['due_date']}")
+        if report.get("monthly"):
+            add("Динамика по месяцам", section)
+            rows=[["Месяц","Посетил / пропустил","ДЗ сейчас","Тренировки"]]
+            for m in report["monthly"]:
+                rows.append([m["month"],f"{m['present']} / {m['absent']}" if m["present"]+m["absent"]+m["other"] else "—",
+                             f"{m['homework_done_now']} / {m['homework_recorded']}" if m["homework_recorded"] else "—",
+                             str(m["trainer_sessions"]) if report.get("trainer_linked") else "—"])
+            table=Table(rows,colWidths=[78,157,112,100],repeatRows=1)
+            table.setStyle(TableStyle([("FONTNAME",(0,0),(-1,-1),"ParentReport"),("FONTSIZE",(0,0),(-1,-1),9),
+                ("BACKGROUND",(0,0),(-1,0),HexColor("#F4DFE7")),("BOTTOMPADDING",(0,0),(-1,-1),8),
+                ("LINEBELOW",(0,0),(-1,-1),0.3,HexColor("#E9D9DF"))]))
+            story.append(table)
     add("Пробники", section)
     scores=[r for r in report["exams"] if isinstance(r.get("secondary"),(int,float)) and 0<=r["secondary"]<=100]
     if scores:
@@ -123,15 +124,16 @@ def render_pdf(report, font_path):
             add(f"{r['date']} — {r['event']}: {r['score']} ({kind})")
     if not report["exams"]:
         add("Нет доступных результатов за период.")
-    add("Дополнительная практика", section)
-    if "trainers_period" in report:
-        for t in report["trainers_period"]:
-            add(f"{t['trainer']}: {t['sessions']} сессий; {t['correct']}/{t['total']} верно; точность {t['accuracy'] if t['accuracy'] is not None else '—'}%")
-        if not report["trainers_period"]:
-            add("Нет доступных завершённых сессий." if report.get("trainer_linked") else "Telegram не привязан.")
-    else:
-        recent=report.get("trainers_recent")
-        add("Последние 14 дней: "+str(recent.get("sessions", "нет данных"))+" тренировок" if recent else "Нет данных.")
+    if not report.get("individual"):
+        add("Дополнительная практика", section)
+        if "trainers_period" in report:
+            for t in report["trainers_period"]:
+                add(f"{t['trainer']}: {t['sessions']} сессий; {t['correct']}/{t['total']} верно; точность {t['accuracy'] if t['accuracy'] is not None else '—'}%")
+            if not report["trainers_period"]:
+                add("Нет доступных завершённых сессий." if report.get("trainer_linked") else "Telegram не привязан.")
+        else:
+            recent=report.get("trainers_recent")
+            add("Последние 14 дней: "+str(recent.get("sessions", "нет данных"))+" тренировок" if recent else "Нет данных.")
     add("Заключение преподавателя", section)
     add(report["comment"] or "Требуется заполнение преподавателем.")
     add("Мария Александровна · преподаватель химии")
