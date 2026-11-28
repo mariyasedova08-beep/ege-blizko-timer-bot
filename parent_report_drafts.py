@@ -80,7 +80,10 @@ def render_pdf(report, font_path):
         add(f"{r['date']} — урок №{r['lesson']}")
     add("Домашние задания", section)
     h=report["homework"]
-    add(f"Выполнено на момент выгрузки: {h['done_now']} из {h['recorded']} учтённых работ" if h["recorded"] else "Нет доступных записей о ДЗ за период.")
+    add(f"Выполнено по доступным данным: {h['done_now']} из {h['recorded']} учтённых работ" if h["recorded"] else "Нет доступных записей о ДЗ за период.")
+    if "homework_status" in report:
+        counts=Counter(r["status"] for r in report["homework_status"])
+        add(f"Вовремя: {counts['on_time']}; позднее: {counts['late']}; в процессе: {counts['pending']}; требуют проверки: {counts['unknown']}")
     for r in report["unconfirmed_debts"]:
         add(f"Предварительный долг: урок №{r['lesson']}, срок {r['due_date']}")
     if report.get("monthly"):
