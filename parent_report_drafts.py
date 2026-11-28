@@ -14,9 +14,9 @@ def day(value):
 
 def build_draft(detail, start, end, comment=""):
     """Build from one authorized admin detail snapshot, not a historical DB replay."""
-    if not isinstance(start, date) or not isinstance(end, date) or start > end:
+    if type(start) is not date or type(end) is not date or start > end:
         raise ValueError("invalid period")
-    if not isinstance(detail, dict) or not isinstance(detail.get("id"), int):
+    if not isinstance(detail, dict) or type(detail.get("id")) is not int:
         raise ValueError("invalid student")
     def select(rows, field):
         return [r for r in rows if (d := day(r.get(field))) and start <= d <= end]
@@ -36,7 +36,7 @@ def build_draft(detail, start, end, comment=""):
                      for r in attendance if r.get("status") == "absent"],
         "homework": {"recorded": len(homework), "done_now": sum(r.get("done") is True for r in homework)},
         "unconfirmed_debts": [dict(lesson=r.get("lesson"), due_date=r["due_date"])
-                             for r in homework if r.get("overdue") is True and r.get("done") is not True],
+                             for r in homework if r.get("overdue") is True and r.get("done") is not True and day(r["due_date"]) < end],
         "exams": [{k:r.get(k) for k in ("event","date","score","score_kind")} for r in exams],
         "trainers_recent": (detail.get("trainers") or {}).get("recent"),
         "comment": str(comment),
@@ -73,12 +73,12 @@ def render_pdf(report, font_path):
     add(report["start"]+" — "+report["end"])
     add("Посещаемость", section)
     a=report["attendance"]
-    add(f"Присутствовал(а): {a['present']}; пропуски: {a['absent']}; другие отметки: {a['other']}")
+    add(f"Присутствовал(а): {a['present']}; пропуски: {a['absent']}; другие отметки: {a['other']}" if sum(a.values()) else "Нет доступных отметок за период.")
     for r in report["absences"]:
         add(f"{r['date']} — урок №{r['lesson']}")
     add("Домашние задания", section)
     h=report["homework"]
-    add(f"Выполнено на момент выгрузки: {h['done_now']} из {h['recorded']} учтённых работ")
+    add(f"Выполнено на момент выгрузки: {h['done_now']} из {h['recorded']} учтённых работ" if h["recorded"] else "Нет доступных записей о ДЗ за период.")
     for r in report["unconfirmed_debts"]:
         add(f"Предварительный долг: урок №{r['lesson']}, срок {r['due_date']}")
     add("Пробники", section)
@@ -99,3 +99,4 @@ def render_pdf(report, font_path):
     SimpleDocTemplate(out, pagesize=A4, leftMargin=42, rightMargin=42,
                       topMargin=42, bottomMargin=42).build(story)
     return out.getvalue()
+
