@@ -126,7 +126,43 @@ function renderParentReports(d){
     '<label>По <input id="pr-end" type="date" value="'+esc(d.today)+'" max="'+esc(d.today)+'"></label>'+
     '<label>Заключение преподавателя<textarea id="pr-comment" maxlength="4000" rows="5" style="width:100%"></textarea></label>'+
     '<button class="action" id="pr-preview" onclick="previewParentReport()">Собрать черновик</button>'+
-    '<button class="action" id="pr-pdf" onclick="downloadParentReport()">Скачать черновик PDF</button><div id="pr-result" aria-live="polite"></div></div></div>';
+    '<button class="action" id="pr-pdf" onclick="downloadParentReport()">Скачать черновик PDF</button><button class="action" id="pr-batch" onclick="batchParentReports()">Сформировать черновики всех учеников</button><div id="pr-batch-result"></div><div id="pr-result" aria-live="polite"></div></div></div>';
+}
+async function batchParentReports(){
+  var button=document.getElementById('pr-batch'),target=document.getElementById('pr-batch-result');
+  var ids=Array.from(document.getElementById('pr-student').options,function(x){return Number(x.value);});
+  if(!ids.length)return;
+  button.disabled=true;target.textContent='Формирую закрытые черновики…';
+  try{
+    var p=await action({action:'parent_report_batch',student_ids:ids,start:document.getElementById('pr-start').value,end:document.getElementById('pr-end').value});
+    target.replaceChildren();
+    p.drafts.forEach(function(d){
+      var row=document.createElement('div'),label=document.createElement('p');
+      var option=Array.from(document.getElementById('pr-student').options).find(function(x){return Number(x.value)===d.student_id;});
+      label.textContent=(option?option.textContent:'Ученик')+(d.error?' — не сформирован':' — черновик готов');
+      row.appendChild(label);target.appendChild(row);
+      if(d.error)return;
+      var view=document.createElement('button'),approve=document.createElement('button');
+      view.className=approve.className='action';view.textContent='Посмотреть сохранённый PDF';approve.textContent='Утвердить эту версию';approve.disabled=true;
+      row.append(view,approve);
+      view.onclick=async function(){
+        try{
+          var p=await action({action:'parent_report_saved_pdf',draft_id:d.id});
+          if(p.digest!==d.digest)throw Error('version');
+          var url=URL.createObjectURL(new Blob([Uint8Array.from(atob(p.pdf),function(ch){return ch.charCodeAt(0);})],{type:'application/pdf'}));
+          var link=document.createElement('a');link.href=url;link.download='EGE_BLIZKO_report_draft.pdf';document.body.appendChild(link);link.click();link.remove();
+          setTimeout(function(){URL.revokeObjectURL(url);},60000);approve.disabled=false;
+        }catch(e){label.textContent='Не удалось получить сохранённый PDF';}
+      };
+      approve.onclick=async function(){
+        if(!window.confirm('Подтверждаешь, что проверила именно этот PDF? Отправка родителям не выполняется.'))return;
+        approve.disabled=true;
+        try{await action({action:'parent_report_approve',draft_id:d.id,digest:d.digest,confirmed:true});approve.textContent='Утверждено';}
+        catch(e){approve.disabled=false;approve.textContent='Повторить утверждение';}
+      };
+    });
+  }catch(e){target.textContent='Архив недоступен или период неверен. Рассылка отключена.';}
+  finally{button.disabled=false;}
 }
 async function downloadParentReport(){
   var target=document.getElementById('pr-result'),button=document.getElementById('pr-pdf');
