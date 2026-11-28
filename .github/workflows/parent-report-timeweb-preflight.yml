@@ -1,0 +1,48 @@
+name: Parent reports - Timeweb read-only preflight
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ege-parent-report-preflight
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    if: github.ref == 'refs/heads/feature/parent-report-drafts-20261128' && github.actor == 'mariyasedova08-beep'
+    runs-on: ubuntu-latest
+    environment: ege-lab-production
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Read-only compatibility check on VPS
+        shell: bash
+        env:
+          DEPLOY_KEY: ${{ secrets.TIMEWEB_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.TIMEWEB_KNOWN_HOSTS }}
+          SSH_HOST: ${{ secrets.TIMEWEB_HOST }}
+          SSH_USER: ${{ secrets.TIMEWEB_USER }}
+        run: |
+          set -Eeuo pipefail
+          if [[ "$SSH_USER" != "ege-deploy" || "$SSH_HOST" != "77.233.212.200" ]]; then
+            echo "::error title=INVALID_SSH_IDENTITY::Expected limited bot SSH account"; exit 1
+          fi
+          if [[ -z "$DEPLOY_KEY" || -z "$KNOWN_HOSTS" ]]; then
+            echo "::error title=SSH_SETTINGS_MISSING::Environment key or pinned host missing"; exit 1
+          fi
+          umask 077
+          install -d -m 0700 "$HOME/.ssh"
+          trap 'rm -f "$HOME/.ssh/sealed-audit-key" "$HOME/.ssh/known_hosts"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$HOME/.ssh/sealed-audit-key"
+          printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > "$HOME/.ssh/known_hosts"
+          chmod 0600 "$HOME/.ssh/sealed-audit-key" "$HOME/.ssh/known_hosts"
+          if ! ssh-keygen -F "$SSH_HOST" -f "$HOME/.ssh/known_hosts" 2>/dev/null | awk 'NF >= 3 && $2 == "ssh-ed25519" {n++} END {exit n != 1}'; then
+            echo "::error title=HOST_KEY_NOT_PINNED::Expected one existing ed25519 key"; exit 1
+          fi
+          ssh-keygen -y -f "$HOME/.ssh/sealed-audit-key" >/dev/null
+          ssh -T -F /dev/null -o BatchMode=yes -o PasswordAuthentication=no -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o LogLevel=ERROR -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o ConnectTimeout=10 -i "$HOME/.ssh/sealed-audit-key" "$SSH_USER@$SSH_HOST" 'python3 -' < deploy/parent-report-preflight.py

@@ -1214,6 +1214,12 @@ def _view(name):
     if name.startswith("student:"):
         detail = _student_detail_payload(name.split(":", 1)[1])
         return detail
+    if name == "parent_reports":
+        from datetime import date
+        today = datetime.now(bot.TIMEZONE).date()
+        return {"students": [{"id": int(s[0]), "name": live34._shown_name(s)}
+                             for s in live34._student_rows()],
+                "today": today.isoformat(), "start": today.replace(day=1).isoformat()}
     if name == "attention":
         return {"items": _attention_rows()}
     if name == "payments":
@@ -1233,6 +1239,11 @@ def _view(name):
 
 def _action(payload):
     action_name = str(payload.get("action") or "")
+
+    if action_name in {"parent_report_preview", "parent_report_pdf", "parent_report_batch", "parent_report_saved_pdf", "parent_report_approve", "parent_report_test_send", "parent_report_parent_send", "parent_report_archive_list", "parent_report_save"}:
+        import sys
+        from parent_report_period import handle_action
+        return handle_action(sys.modules[__name__], payload)
 
     if action_name == "kulek_draw":
         month = str(payload.get("month") or kulek_rewards._month_key())
@@ -1607,7 +1618,16 @@ def install():
 
     async def tick_with_admin_webapp_push(context):
         await _push_admin_launch_once(context)
-        return await original_tick(context)
+        result = await original_tick(context)
+        try:
+            import sys
+            from parent_report_monthly import tick as monthly_tick
+            from parent_report_delivery import tick as delivery_tick
+            await monthly_tick(sys.modules[__name__])
+            await delivery_tick(sys.modules[__name__],context)
+        except Exception:
+            pass  # Report subsystem must not interrupt existing bot jobs.
+        return result
 
     live7.friday_trivial_tick = tick_with_admin_webapp_push
 
