@@ -4,6 +4,9 @@ on:
     paths:
       - parent_report_drafts.py
       - parent_report_period.py
+      - parent_report_homework.py
+      - parent_report_archive.py
+      - tests/test_parent_report_archive.py
       - ege_admin_webapp.py
       - ege_admin_webapp.html
       - tests/test_parent_report_period.py
