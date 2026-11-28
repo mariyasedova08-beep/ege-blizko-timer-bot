@@ -57,7 +57,9 @@ def render_pdf(report, font_path):
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.colors import HexColor
     from reportlab.lib.pagesizes import A4
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Table, TableStyle, Spacer
+    from reportlab.graphics.shapes import Drawing, Rect, String
+    from reportlab.lib import colors
     pdfmetrics.registerFont(TTFont("ParentReport", font_path))
     style = ParagraphStyle("body", fontName="ParentReport", fontSize=11, leading=16,
                            textColor=HexColor("#342B30"), spaceAfter=7)
@@ -81,17 +83,55 @@ def render_pdf(report, font_path):
     add(f"Выполнено на момент выгрузки: {h['done_now']} из {h['recorded']} учтённых работ" if h["recorded"] else "Нет доступных записей о ДЗ за период.")
     for r in report["unconfirmed_debts"]:
         add(f"Предварительный долг: урок №{r['lesson']}, срок {r['due_date']}")
+    if report.get("monthly"):
+        add("Динамика по месяцам", section)
+        rows=[["Месяц","Посетил / пропустил","ДЗ сейчас","Тренировки"]]
+        for m in report["monthly"]:
+            rows.append([m["month"],f"{m['present']} / {m['absent']}" if m["present"]+m["absent"]+m["other"] else "—",
+                         f"{m['homework_done_now']} / {m['homework_recorded']}" if m["homework_recorded"] else "—",
+                         str(m["trainer_sessions"]) if report.get("trainer_linked") else "—"])
+        table=Table(rows,colWidths=[78,157,112,100],repeatRows=1)
+        table.setStyle(TableStyle([("FONTNAME",(0,0),(-1,-1),"ParentReport"),("FONTSIZE",(0,0),(-1,-1),9),
+            ("BACKGROUND",(0,0),(-1,0),HexColor("#F4DFE7")),("BOTTOMPADDING",(0,0),(-1,-1),8),
+            ("LINEBELOW",(0,0),(-1,-1),0.3,HexColor("#E9D9DF"))]))
+        story.append(table)
     add("Пробники", section)
+    scores=[r for r in report["exams"] if isinstance(r.get("secondary"),(int,float)) and 0<=r["secondary"]<=100]
+    if scores:
+        add("Вторичные баллы, шкала 0–100")
+        for offset in range(0,len(scores),8):
+            part=scores[offset:offset+8]
+            graphic=Drawing(440,25+24*len(part))
+            for i,r in enumerate(part):
+                y=10+24*(len(part)-1-i)
+                graphic.add(String(0,y+3,r["date"],fontName="ParentReport",fontSize=9))
+                graphic.add(Rect(90,y,300,13,fillColor=HexColor("#F4E9ED"),strokeColor=None))
+                graphic.add(Rect(90,y,3*r["secondary"],13,fillColor=HexColor("#B87890"),strokeColor=None))
+                graphic.add(String(398,y+3,str(r["secondary"]),fontName="ParentReport",fontSize=9))
+            story.append(graphic)
     for r in report["exams"]:
         kind = {"primary":"первичные", "secondary":"вторичные"}.get(r["score_kind"], "тип не указан")
-        add(f"{r['date']} — {r['event']}: {r['score']} ({kind})")
+        if "tasks" in r:
+            add(f"{r['date']} — {r['event']}: первичные {r.get('primary') if r.get('primary') is not None else '—'}, вторичные {r.get('secondary') if r.get('secondary') is not None else '—'}")
+            tasks=r["tasks"]
+            for start in range(1,35,8):
+                add("  ·  ".join(f"№{i}: {tasks.get(str(i),'—')}" for i in range(start,min(start+8,35))))
+        else:
+            add(f"{r['date']} — {r['event']}: {r['score']} ({kind})")
     if not report["exams"]:
         add("Нет доступных результатов за период.")
     add("Дополнительная практика", section)
-    recent=report.get("trainers_recent")
-    add("Последние 14 дней: "+str(recent.get("sessions", "нет данных"))+" тренировок" if recent else "Нет данных.")
+    if "trainers_period" in report:
+        for t in report["trainers_period"]:
+            add(f"{t['trainer']}: {t['sessions']} сессий; {t['correct']}/{t['total']} верно; точность {t['accuracy'] if t['accuracy'] is not None else '—'}%")
+        if not report["trainers_period"]:
+            add("Нет доступных завершённых сессий." if report.get("trainer_linked") else "Telegram не привязан.")
+    else:
+        recent=report.get("trainers_recent")
+        add("Последние 14 дней: "+str(recent.get("sessions", "нет данных"))+" тренировок" if recent else "Нет данных.")
     add("Заключение преподавателя", section)
     add(report["comment"] or "Требуется заполнение преподавателем.")
+    add("Мария Александровна · преподаватель химии")
     add("Ограничения данных", section)
     for warning in report["warnings"]:
         add(warning)
