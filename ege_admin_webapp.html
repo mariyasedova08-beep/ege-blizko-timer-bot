@@ -126,7 +126,21 @@ function renderParentReports(d){
     '<label>По <input id="pr-end" type="date" value="'+esc(d.today)+'" max="'+esc(d.today)+'"></label>'+
     '<label>Заключение преподавателя<textarea id="pr-comment" maxlength="4000" rows="5" style="width:100%"></textarea></label>'+
     '<button class="action" id="pr-preview" onclick="previewParentReport()">Собрать черновик</button>'+
-    '<div id="pr-result" aria-live="polite"></div></div></div>';
+    '<button class="action" id="pr-pdf" onclick="downloadParentReport()">Скачать черновик PDF</button><div id="pr-result" aria-live="polite"></div></div></div>';
+}
+async function downloadParentReport(){
+  var target=document.getElementById('pr-result'),button=document.getElementById('pr-pdf');
+  button.disabled=true;
+  try{
+    var p=await action({action:'parent_report_pdf',student_id:document.getElementById('pr-student').value,
+      start:document.getElementById('pr-start').value,end:document.getElementById('pr-end').value,
+      comment:document.getElementById('pr-comment').value});
+    var bytes=Uint8Array.from(atob(p.pdf),function(ch){return ch.charCodeAt(0);});
+    var url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
+    var a=document.createElement('a');a.href=url;a.download='EGE_BLIZKO_report_draft.pdf';
+    document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url);},60000);
+  }catch(e){target.textContent='PDF недоступен. Проверь настройки генератора и период.';}
+  finally{button.disabled=false;}
 }
 async function previewParentReport(){
   var target=document.getElementById('pr-result'),button=document.getElementById('pr-preview');
