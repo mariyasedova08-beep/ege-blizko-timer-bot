@@ -1240,7 +1240,7 @@ def _view(name):
 def _action(payload):
     action_name = str(payload.get("action") or "")
 
-    if action_name in {"parent_report_preview", "parent_report_pdf", "parent_report_batch", "parent_report_saved_pdf", "parent_report_approve"}:
+    if action_name in {"parent_report_preview", "parent_report_pdf", "parent_report_batch", "parent_report_saved_pdf", "parent_report_approve", "parent_report_test_send", "parent_report_parent_send"}:
         import sys
         from parent_report_period import handle_action
         return handle_action(sys.modules[__name__], payload)
@@ -1618,7 +1618,16 @@ def install():
 
     async def tick_with_admin_webapp_push(context):
         await _push_admin_launch_once(context)
-        return await original_tick(context)
+        result = await original_tick(context)
+        try:
+            import sys
+            from parent_report_monthly import tick as monthly_tick
+            from parent_report_delivery import tick as delivery_tick
+            await monthly_tick(sys.modules[__name__])
+            await delivery_tick(sys.modules[__name__],context)
+        except Exception:
+            pass  # Report subsystem must not interrupt existing bot jobs.
+        return result
 
     live7.friday_trivial_tick = tick_with_admin_webapp_push
 
