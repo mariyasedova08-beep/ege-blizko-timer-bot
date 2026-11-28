@@ -21,6 +21,28 @@ def summarize_trainers(rows, start, end):
     return [{"trainer": name, **values, "accuracy":round(100*values["correct"]/values["total"],1) if values["total"] else None}
             for name,values in sorted(groups.items())]
 
+def monthly_summary(attendance, homework, trainers, start, end):
+    months = {}
+    cursor = start.replace(day=1)
+    while cursor <= end:
+        months[cursor.strftime("%Y-%m")] = {"month":cursor.strftime("%Y-%m"),"present":0,"absent":0,"other":0,"homework_recorded":0,"homework_done_now":0,"trainer_sessions":0}
+        cursor = (cursor.replace(day=28)+timedelta(days=4)).replace(day=1)
+    for rows,field,kind in ((attendance,"date","attendance"),(homework,"due_date","homework"),(trainers,"finished_at","trainer")):
+        for row in rows:
+            d=day(row.get(field))
+            if d is None or not start <= d <= end:
+                continue
+            m=months[d.strftime("%Y-%m")]
+            if kind=="attendance":
+                status=row.get("status")
+                m[status if status in ("present","absent") else "other"]+=1
+            elif kind=="homework":
+                m["homework_recorded"]+=1
+                m["homework_done_now"]+=int(row.get("done") is True)
+            else:
+                m["trainer_sessions"]+=1
+    return list(months.values())
+
 def collect(admin, student_id, start, end, comment=""):
     today = datetime.now(admin.bot.TIMEZONE).date()
     if type(start) is not date or type(end) is not date or start > end or end > today or (end-start).days > 366:
@@ -62,7 +84,9 @@ def collect(admin, student_id, start, end, comment=""):
             "homework_history":homework,"probnik":{"history":exams}}
     report=build_draft(detail,start,end,comment)
     report["exams"]=exams
-    report["trainers_period"]=summarize_trainers(admin._trainer_rows_for_student(student[5]),start,end)
+    trainers=admin._trainer_rows_for_student(student[5])
+    report["trainers_period"]=summarize_trainers(trainers,start,end)
+    report["monthly"]=monthly_summary(detail["attendance_history"],homework,trainers,start,end)
     report["trainer_linked"]=student[5] is not None
     report["warnings"]=[
         "ДЗ: текущий статус, не историческая сдача на конец периода. Каталог может не включать задания без зарегистрированных сдач.",
@@ -82,6 +106,12 @@ def handle_action(admin, payload):
         if len(comment)>4000:
             raise ValueError("comment_too_long")
         result=collect(admin,sid,start,end,comment)
+        if payload.get("action") == "parent_report_pdf":
+            import base64
+            import os
+            from parent_report_drafts import render_pdf
+            font=os.environ.get("PARENT_REPORT_FONT","/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+            return {"ok":True,"pdf":base64.b64encode(render_pdf(result,font)).decode("ascii")}
         return {"ok":True,"report":result}
     except (ValueError,KeyError,TypeError):
         return {"ok":False,"error":"invalid_report_request"}
