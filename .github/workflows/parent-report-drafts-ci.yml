@@ -6,6 +6,9 @@ on:
       - parent_report_period.py
       - parent_report_homework.py
       - parent_report_archive.py
+      - parent_report_delivery.py
+      - parent_report_monthly.py
+      - tests/test_parent_report_delivery.py
       - tests/test_parent_report_archive.py
       - ege_admin_webapp.py
       - ege_admin_webapp.html
