@@ -43,6 +43,10 @@ def monthly_summary(attendance, homework, trainers, start, end):
                 m["trainer_sessions"]+=1
     return list(months.values())
 
+def individual_ids():
+    import os
+    return {int(x.strip()) for x in os.environ.get("PARENT_REPORT_INDIVIDUAL_IDS","").split(",") if x.strip()}
+
 def collect(admin, student_id, start, end, comment=""):
     today = datetime.now(admin.bot.TIMEZONE).date()
     if type(start) is not date or type(end) is not date or start > end or end > today or (end-start).days > 366:
@@ -72,6 +76,12 @@ def collect(admin, student_id, start, end, comment=""):
             "score":admin._num(secondary if secondary is not None else primary),
             "score_kind":"secondary" if secondary is not None else "primary"}
     exams=list(v for k,v in sorted(exams.items()))
+    if student_id in individual_ids():
+        report=build_draft({"id":student_id,"name":admin.live34._shown_name(student)},start,end,comment)
+        report["exams"]=exams
+        report["individual"]=True
+        report["warnings"]=["Индивидуальный формат: только доступные результаты пробников. Групповая посещаемость, ДЗ и тренажёры не оцениваются."]
+        return report
     # Current CoreApp matching is reused; timestamps and missing assignments need validation.
     core_id=str(student[4] or "").strip()
     email_norm=admin.live79.live31._norm(str(student[3] or ""))
@@ -115,9 +125,15 @@ def handle_action(admin, payload):
         action=payload.get("action")
         owner=int(admin._admin_id())
         archive=os.environ.get("PARENT_REPORT_ARCHIVE")
+        if action=="parent_report_archive_list":
+            from parent_report_archive import connect
+            if not archive:
+                return {"ok":False,"error":"private_archive_not_configured"}
+            with closing(connect(archive)) as conn:
+                rows=conn.execute("SELECT id,student,digest,approved,start,end FROM drafts WHERE owner=? ORDER BY created DESC LIMIT 300",(owner,)).fetchall()
+            return {"ok":True,"drafts":[{"id":r[0],"student_id":r[1],"digest":r[2],"approved":bool(r[3]),"start":r[4],"end":r[5]} for r in rows]}
         if action in {"parent_report_test_send","parent_report_parent_send"}:
             from parent_report_delivery import queue,recipients
-            from contextlib import closing
             from parent_report_archive import connect
             if not archive or os.environ.get("PARENT_REPORT_TEST_SEND")!="1":
                 return {"ok":False,"error":"delivery_disabled"}
@@ -133,7 +149,7 @@ def handle_action(admin, payload):
             targets=[owner] if kind=="test" else recipients(admin,row[0])
             count=queue(archive,owner,draft_id,digest,targets,kind,payload.get("confirmed"))
             return {"ok":True,"queued":count}
-        if action in {"parent_report_batch","parent_report_saved_pdf","parent_report_approve"}:
+        if action in {"parent_report_batch","parent_report_saved_pdf","parent_report_approve","parent_report_save"}:
             if not archive:
                 return {"ok":False,"error":"private_archive_not_configured"}
             if action=="parent_report_saved_pdf":
@@ -141,6 +157,13 @@ def handle_action(admin, payload):
                 return {"ok":True,"pdf":base64.b64encode(pdf).decode("ascii"),"digest":digest,"approved":bool(approved)}
             if action=="parent_report_approve":
                 return {"ok":True,"draft":approve(archive,owner,str(payload["draft_id"]),str(payload["digest"]),payload.get("confirmed"))}
+            if action=="parent_report_save":
+                comment=str(payload.get("comment") or "")
+                if len(comment)>4000:
+                    raise ValueError("comment too long")
+                report=collect(admin,int(payload["student_id"]),date.fromisoformat(payload["start"]),date.fromisoformat(payload["end"]),comment)
+                font=os.environ.get("PARENT_REPORT_FONT","/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+                return {"ok":True,"draft":save(archive,owner,report,render_pdf(report,font))}
             ids=payload["student_ids"]
             if not isinstance(ids,list) or not 1<=len(ids)<=30 or any(type(i) is not int for i in ids):
                 raise ValueError("invalid batch")
