@@ -33,7 +33,7 @@ class SealedDiffTests(unittest.TestCase):
         certificate = REPO / "deploy/sealed-audit-public-cert.crt"
         self.assertEqual(
             hashlib.sha256(certificate.read_bytes()).hexdigest(),
-            "fe1f46e8f15ae494bef7280ab5491bf3a243a9e5c7c124bbc294bdf462754d6b",
+            "2af357588a24cf342880c06612900ec4f5a75fcb52a2e0cee5c1ba8cfa2abd17",
         )
         self.assertEqual(
             subprocess.run(
