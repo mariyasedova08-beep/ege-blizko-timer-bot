@@ -14,6 +14,11 @@ def recipients(admin, student):
     with closing(sqlite3.connect(uri,uri=True)) as conn:
         rows=conn.execute("""SELECT DISTINCT p.telegram_user_id FROM parent_links p
             JOIN students s ON s.id=p.student_id WHERE p.student_id=? AND p.active=1 AND s.active=1""",(student,)).fetchall()
+        direct={int(x.strip()) for x in os.environ.get("PARENT_REPORT_DIRECT_IDS","").split(",") if x.strip()}
+        if student in direct:
+            if rows:
+                raise ValueError("direct exception conflicts with active parent links")
+            rows=conn.execute("SELECT telegram_user_id FROM students WHERE id=? AND active=1 AND telegram_user_id IS NOT NULL",(student,)).fetchall()
     return sorted({int(r[0]) for r in rows if int(r[0])>0})
 
 def schema(conn):
