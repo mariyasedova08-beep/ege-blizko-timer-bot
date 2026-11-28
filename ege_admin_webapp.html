@@ -115,7 +115,49 @@ if(pk.month){
 }
 out+='</div>';
 out+='<div class="section"><div class="section-title"><strong>Быстрые разделы</strong></div><div class="actions"><button class="action" onclick="openView(\'tomorrow\')"><span class="aicon">🌅</span>Завтра</button><button class="action" onclick="openView(\'payments\')"><span class="aicon">💳</span>Оплаты</button><button class="action" onclick="openView(\'recordings\')"><span class="aicon">🎥</span>Записи уроков</button><button class="action" onclick="openView(\'attention\')"><span class="aicon">🚨</span>Внимание</button><button class="action" onclick="openView(\'students\')"><span class="aicon">🏆</span>Рейтинг</button></div></div><div class="brand-foot">ЕГЭ БЛИЗКО · СИСТЕМНО К СОТКЕ</div>';
+out+='<div class="section"><button class="action" onclick="openView(\'parent_reports\')">📄 Родительские отчёты</button></div>';
 document.getElementById('app').innerHTML=out;}
+function renderParentReports(d){
+  var options=(d.students||[]).map(function(s){return '<option value="'+esc(s.id)+'">'+esc(s.name)+'</option>';}).join('');
+  document.getElementById('app').innerHTML=screenHeader('Родительские отчёты','Черновики · отправка отключена')+
+    '<div class="section"><div class="list" style="padding:16px;display:grid;gap:12px">'+
+    '<label>Ученик <select id="pr-student" style="width:100%">'+options+'</select></label>'+
+    '<label>Период с <input id="pr-start" type="date" value="'+esc(d.start)+'" max="'+esc(d.today)+'"></label>'+
+    '<label>По <input id="pr-end" type="date" value="'+esc(d.today)+'" max="'+esc(d.today)+'"></label>'+
+    '<label>Заключение преподавателя<textarea id="pr-comment" maxlength="4000" rows="5" style="width:100%"></textarea></label>'+
+    '<button class="action" id="pr-preview" onclick="previewParentReport()">Собрать черновик</button>'+
+    '<div id="pr-result" aria-live="polite"></div></div></div>';
+}
+async function previewParentReport(){
+  var target=document.getElementById('pr-result'),button=document.getElementById('pr-preview');
+  var request={action:'parent_report_preview',student_id:document.getElementById('pr-student').value,
+    start:document.getElementById('pr-start').value,end:document.getElementById('pr-end').value,
+    comment:document.getElementById('pr-comment').value};
+  button.disabled=true;target.textContent='Собираю статистику…';
+  try{
+    var p=await action(request),r=p.report,a=r.attendance,h=r.homework;
+    var out='<h2>'+esc(r.name)+'</h2><p>'+esc(r.start)+' — '+esc(r.end)+'</p>'+
+      '<h3>Посещаемость</h3><p>'+(a.present+a.absent+a.other?esc(a.present)+' посещений · '+esc(a.absent)+' пропусков · '+esc(a.other)+' других отметок':'Нет доступных отметок')+'</p>';
+    (r.absences||[]).forEach(function(x){out+='<p>'+esc(x.date)+' · урок №'+esc(x.lesson)+'</p>';});
+    out+='<h3>Домашние задания</h3><p>'+(h.recorded?esc(h.done_now)+' из '+esc(h.recorded)+' учтённых работ выполнено сейчас':'Нет доступных записей')+'</p>';
+    (r.unconfirmed_debts||[]).forEach(function(x){out+='<p>Предварительный долг: №'+esc(x.lesson)+' · '+esc(x.due_date)+'</p>';});
+    out+='<h3>Пробники</h3>';
+    (r.exams||[]).forEach(function(x){
+      out+='<p>'+esc(x.date)+' · '+esc(x.event)+' · '+esc(x.primary==null?'—':x.primary)+' первичных / '+esc(x.secondary==null?'—':x.secondary)+' вторичных</p>';
+      out+='<div style="display:flex;flex-wrap:wrap;gap:5px">';
+      for(var i=1;i<=34;i++){var v=x.tasks[String(i)];out+='<span class="badge '+(v===0?'bad':'')+'">№'+i+': '+esc(v==null?'—':v)+'</span>';}
+      out+='</div>';
+    });
+    if(!r.exams.length)out+='<p>Нет доступных результатов</p>';
+    out+='<h3>Тренажёры за период</h3>';
+    (r.trainers_period||[]).forEach(function(x){out+='<p>'+esc(x.trainer)+' · '+esc(x.sessions)+' сессий · '+esc(x.correct)+'/'+esc(x.total)+' · '+esc(x.accuracy==null?'—':x.accuracy+'%')+'</p>';});
+    if(!r.trainers_period.length)out+='<p>'+(r.trainer_linked?'Нет доступных завершённых сессий':'Telegram не привязан')+'</p>';
+    out+='<h3>Заключение</h3><p style="white-space:pre-wrap">'+esc(r.comment||'Не заполнено')+'</p><h3>Ограничения данных</h3>';
+    (r.warnings||[]).forEach(function(x){out+='<p class="small">'+esc(x)+'</p>';});
+    target.innerHTML=out;
+  }catch(e){target.textContent='Не удалось собрать черновик. Проверь период и доступность данных.';}
+  finally{button.disabled=false;}
+}
 function renderDay(d,title){document.getElementById('app').innerHTML=screenHeader(title,d.weekday+' · '+d.date)+'<div class="section"><div class="section-title"><strong>Расписание</strong></div><div class="list">'+(eventRows(d.events)||'<div class="empty">Событий нет</div>')+'</div></div>';}
 function renderStudents(d){
  var r=d.ranking||{},ranked=r.items||[],byId={};
@@ -350,7 +392,7 @@ function renderKulek(d){
  document.getElementById('app').innerHTML=out;
 }
 function renderRecordings(d){var rows='';(d.items||[]).forEach(function(x){rows+='<div class="row"><div class="row-main"><div class="row-title">Урок №'+x.lesson_number+'</div><div class="row-sub">'+esc((x.updated_at||'').slice(0,16).replace('T',' '))+'</div><a class="link" href="'+esc(x.url)+'" target="_blank">Открыть ↗</a></div></div>';});document.getElementById('app').innerHTML=screenHeader('Записи уроков','сохранённые ссылки')+'<div class="list">'+(rows||'<div class="empty">Записей пока нет</div>')+'</div>';}
-function render(view,d){if(view==='home')renderHome(d);else if(view==='today')renderDay(d,'Сегодня');else if(view==='tomorrow')renderDay(d,'Завтра');else if(view==='students')renderStudents(d);else if(view.indexOf('student:')===0)renderStudentDetail(d);else if(view==='attention')renderAttention(d);else if(view==='payments')renderPayments(d);else if(view==='recordings')renderRecordings(d);else if(view==='probniki')renderProbniki(d);else if(view==='final_homework')renderFinalHomework(d);else if(view==='kulek'||view.indexOf('kulek:')===0)renderKulek(d);}
+function render(view,d){if(view==='home')renderHome(d);else if(view==='parent_reports')renderParentReports(d);else if(view==='today')renderDay(d,'Сегодня');else if(view==='tomorrow')renderDay(d,'Завтра');else if(view==='students')renderStudents(d);else if(view.indexOf('student:')===0)renderStudentDetail(d);else if(view==='attention')renderAttention(d);else if(view==='payments')renderPayments(d);else if(view==='recordings')renderRecordings(d);else if(view==='probniki')renderProbniki(d);else if(view==='final_homework')renderFinalHomework(d);else if(view==='kulek'||view.indexOf('kulek:')===0)renderKulek(d);}
 async function openView(v){current=v;setNav(['home','today','students'].indexOf(v)>=0?v:'');document.getElementById('app').innerHTML='<div class="loading">Загружаю…</div>';try{var p=await api(v);render(p.view,p.data);try{window.scrollTo(0,0);}catch(_){}}catch(e){await reportClientError('open:'+v,e);document.getElementById('app').innerHTML='<div class="error">Раздел не загрузился. Закрой приложение и открой снова.</div>';}}
 document.addEventListener('visibilitychange',function(){if(!document.hidden&&launch)openView(current);});
 async function boot(){if(!launch){document.getElementById('app').innerHTML='<div class="error">Открой приложение через личную кнопку внутри ЕГЭ БЛИЗКО.</div>';return;}await openView('home');}
