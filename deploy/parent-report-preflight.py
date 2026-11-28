@@ -30,11 +30,22 @@ def tables():
     required={"students":{"id","active","telegram_user_id"},"parent_links":{"student_id","telegram_user_id","active"},
               "probnik_results":{"id","student_name","event_name","event_date","primary_score","secondary_score","tasks_json"},
               "homework_submissions":{"received_at","user_id","user_email","lesson_id","lesson_name"}}
-    with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as conn:
-        for table, columns in required.items():
-            if not columns <= {r[1] for r in conn.execute("PRAGMA table_info("+table+")")}:
-                return False
-    return True
+    import os
+    print("DB_EXPECTED_PATH_EXISTS="+("YES" if db.is_file() else "NO"))
+    print("DB_READABLE="+("YES" if os.access(db,os.R_OK) else "NO"))
+    try:
+        with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as conn:
+            conn.execute("PRAGMA query_only=ON")
+            complete=True
+            for table, columns in required.items():
+                actual={r[1] for r in conn.execute("PRAGMA table_info("+table+")")}
+                missing=columns-actual
+                print("SCHEMA_"+table.upper()+"="+("OK" if not missing else "MISSING_EXPECTED_COLUMNS:"+",".join(sorted(missing))))
+                complete=complete and not missing
+            return complete
+    except sqlite3.Error as exc:
+        print("DB_OPEN_OR_READ_ERROR="+str(getattr(exc,"sqlite_errorname","SQLITE_ERROR")))
+        return False
 
 def runtime():
     p=ROOT/".venv/bin/python"
