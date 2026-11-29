@@ -32,6 +32,18 @@ class Delivery(unittest.IsolatedAsyncioTestCase):
                 await m.tick(a,ctx)
                 ctx.bot.send_document.assert_awaited_once()
                 self.assertEqual(ctx.bot.send_document.call_args.kwargs["chat_id"],99)
+    def test_direct_exception(self):
+        with tempfile.TemporaryDirectory() as d:
+            db=Path(d)/"core.db"
+            with sqlite3.connect(db) as c:
+                c.executescript("CREATE TABLE students(id,active,telegram_user_id); INSERT INTO students VALUES(1,1,321); CREATE TABLE parent_links(student_id,telegram_user_id,active);")
+            a=SimpleNamespace(bot=SimpleNamespace(COREAPP_DB_PATH=str(db)))
+            with patch.dict(os.environ,{"MANUAL_PARENT_PDF_DIRECT_IDS":"1"}):
+                self.assertEqual(m.recipients(a,1),[321])
+                with sqlite3.connect(db) as c:
+                    c.execute("INSERT INTO parent_links VALUES(1,123,1)")
+                with self.assertRaises(ValueError):
+                    m.recipients(a,1)
     def test_disabled(self):
         with patch.dict(os.environ,{"MANUAL_PARENT_PDF_ENABLED":"0"}):
             self.assertFalse(m.handle(None,{})["ok"])
