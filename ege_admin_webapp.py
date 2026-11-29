@@ -21,6 +21,8 @@ import run_bot_live10 as live10
 import lesson_recordings
 import homework_deadline_logic as deadlines
 import kulek_rewards
+import manual_parent_pdf
+import sys
 
 bot = live90.bot
 live79 = live90.live79
@@ -1234,6 +1236,12 @@ def _view(name):
 def _action(payload):
     action_name = str(payload.get("action") or "")
 
+    if action_name.startswith("manual_pdf_"):
+        try:
+            return manual_parent_pdf.handle(sys.modules[__name__], payload)
+        except Exception:
+            return {"ok": False, "error": "report_request_blocked"}
+
     if action_name == "kulek_draw":
         month = str(payload.get("month") or kulek_rewards._month_key())
         return kulek_rewards.draw_discount(month)
@@ -1280,12 +1288,13 @@ def _http_get(self):
 
 def _http_post(self):
     parsed = urlparse(self.path)
-    if parsed.path not in {"/admin-app/api", "/admin-app/action", "/admin-app/client-error"}:
+    if parsed.path not in {"/admin-app/api", "/admin-app/action", "/admin-app/client-error", "/admin-app/report-upload"}:
         return _previous_post(self)
 
     try:
         length = int(self.headers.get("Content-Length", "0"))
-        if length <= 0 or length > 30000:
+        limit = 7 * 1024 * 1024 if parsed.path == "/admin-app/report-upload" else 30000
+        if length <= 0 or length > limit:
             raise ValueError("bad length")
         payload = json.loads(self.rfile.read(length).decode("utf-8"))
 
@@ -1304,7 +1313,18 @@ def _http_post(self):
             self._send_json(401, {"ok": False, "error": "unauthorized"})
             return
 
+        if parsed.path == "/admin-app/report-upload":
+            if payload.get("action") != "manual_pdf_queue":
+                self._send_json(400, {"ok": False, "error": "bad_request"})
+                return
+            data = _action(payload)
+            self._send_json(200 if data.get("ok") else 400, data)
+            return
+
         if parsed.path == "/admin-app/action":
+            if payload.get("action") == "manual_pdf_queue":
+                self._send_json(400, {"ok": False, "error": "use_upload_endpoint"})
+                return
             data = _action(payload)
             self._send_json(200 if data.get("ok") else 400, data)
             return
@@ -1607,6 +1627,10 @@ def install():
 
     async def tick_with_admin_webapp_push(context):
         await _push_admin_launch_once(context)
+        try:
+            await manual_parent_pdf.tick(sys.modules[__name__], context)
+        except Exception:
+            print("Manual PDF queue unavailable", flush=True)
         return await original_tick(context)
 
     live7.friday_trivial_tick = tick_with_admin_webapp_push
