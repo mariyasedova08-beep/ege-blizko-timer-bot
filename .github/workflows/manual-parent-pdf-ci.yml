@@ -1,0 +1,29 @@
+name: Manual parent PDF tests
+on:
+  pull_request:
+    paths:
+      - 'manual_parent_pdf.py'
+      - 'ege_admin_webapp.py'
+      - 'ege_admin_webapp.html'
+      - 'tests/test_manual_parent_pdf.py'
+      - '.github/workflows/manual-parent-pdf-ci.yml'
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m py_compile manual_parent_pdf.py ege_admin_webapp.py
+      - run: python -m unittest discover -s tests -p test_manual_parent_pdf.py
+      - run: |
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          html=Path('ege_admin_webapp.html').read_text()
+          Path('/tmp/manual-check.js').write_text('\n'.join(re.findall(r'<script>(.*?)</script>',html,re.S)))
+          PY
+          node --check /tmp/manual-check.js

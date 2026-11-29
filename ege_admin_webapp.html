@@ -115,7 +115,7 @@ if(pk.month){
 }
 out+='</div>';
 out+='<div class="section"><div class="section-title"><strong>Быстрые разделы</strong></div><div class="actions"><button class="action" onclick="openView(\'tomorrow\')"><span class="aicon">🌅</span>Завтра</button><button class="action" onclick="openView(\'payments\')"><span class="aicon">💳</span>Оплаты</button><button class="action" onclick="openView(\'recordings\')"><span class="aicon">🎥</span>Записи уроков</button><button class="action" onclick="openView(\'attention\')"><span class="aicon">🚨</span>Внимание</button><button class="action" onclick="openView(\'students\')"><span class="aicon">🏆</span>Рейтинг</button></div></div><div class="brand-foot">ЕГЭ БЛИЗКО · СИСТЕМНО К СОТКЕ</div>';
-document.getElementById('app').innerHTML=out;}
+out+='<div class="section"><button class="action" onclick="renderManualPdf()">📄 Родительские отчёты</button></div>';document.getElementById('app').innerHTML=out;}
 function renderDay(d,title){document.getElementById('app').innerHTML=screenHeader(title,d.weekday+' · '+d.date)+'<div class="section"><div class="section-title"><strong>Расписание</strong></div><div class="list">'+(eventRows(d.events)||'<div class="empty">Событий нет</div>')+'</div></div>';}
 function renderStudents(d){
  var r=d.ranking||{},ranked=r.items||[],byId={};
@@ -350,9 +350,45 @@ function renderKulek(d){
  document.getElementById('app').innerHTML=out;
 }
 function renderRecordings(d){var rows='';(d.items||[]).forEach(function(x){rows+='<div class="row"><div class="row-main"><div class="row-title">Урок №'+x.lesson_number+'</div><div class="row-sub">'+esc((x.updated_at||'').slice(0,16).replace('T',' '))+'</div><a class="link" href="'+esc(x.url)+'" target="_blank">Открыть ↗</a></div></div>';});document.getElementById('app').innerHTML=screenHeader('Записи уроков','сохранённые ссылки')+'<div class="list">'+(rows||'<div class="empty">Записей пока нет</div>')+'</div>';}
+
+var manualPdfBusy=false;
+async function renderManualPdf(){
+ current='manual_pdf';setNav('');
+ var app=document.getElementById('app');
+ app.innerHTML=screenHeader('Родительские отчёты','Готовый PDF · до 5 МБ')+'<div class="loading">Загружаю…</div>';
+ try{
+  var p=await action({action:'manual_pdf_roster'});
+  if(current!=='manual_pdf')return;
+  app.innerHTML=screenHeader('Родительские отчёты','Готовый PDF · до 5 МБ')+'<div class="section"><label>Ученик <select id="mpStudent"><option value="">Выберите ученика</option>'+(p.items||[]).map(function(x){return '<option value="'+Number(x.id)+'">'+esc(x.name)+'</option>';}).join('')+'</select></label><p><input id="mpFile" type="file" accept="application/pdf,.pdf"></p><button class="secondary-btn" onclick="manualPdfSend(true)">Тест себе</button> <button class="primary-btn" onclick="manualPdfSend(false)">Отправить родителям</button><p id="mpStatus" role="status"></p><button class="secondary-btn" onclick="manualPdfHistory()">История отправлений</button><div id="mpHistory"></div></div>';
+ }catch(e){app.innerHTML=screenHeader('Родительские отчёты','')+'<div class="empty">Раздел пока недоступен.</div>';}
+}
+async function manualPdfSend(test){
+ if(manualPdfBusy)return;
+ var st=document.getElementById('mpStudent'),f=document.getElementById('mpFile'),msg=document.getElementById('mpStatus');
+ if(!st.value||!f.files.length){msg.textContent='Выберите ученика и PDF.';return;}
+ var student=Number(st.value),name=st.options[st.selectedIndex].text,file=f.files[0];
+ if(file.size>5*1024*1024||file.size===0){msg.textContent='Размер PDF должен быть от 1 байта до 5 МБ.';return;}
+ manualPdfBusy=true;
+ try{
+  var p=await action({action:'manual_pdf_targets',student_id:student});
+  var targets=p.targets||[];
+  if(test){var own=await action({action:'manual_pdf_test_target'});targets=own.targets;}
+  if(!targets.length){msg.textContent='Нет привязанных получателей.';return;}
+  var bytes=new Uint8Array(await file.arrayBuffer());
+  var digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(function(x){return x.toString(16).padStart(2,'0');}).join('');
+  if(!confirm('Ученик: '+name+'\nФайл: '+file.name+'\n'+(test?'Только преподавателю':'Родители, Telegram ID: '+targets.join(', '))+'\nПодтвердить отправку?'))return;
+  var chunks=[];for(var i=0;i<bytes.length;i+=8192)chunks.push(String.fromCharCode.apply(null,bytes.subarray(i,i+8192)));
+  var response=await fetch('/admin-app/report-upload',{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({launch:launch,action:'manual_pdf_queue',student_id:student,kind:test?'test':'parent',targets:targets,confirmed:true,digest:digest,pdf:btoa(chunks.join(''))})});
+  var result=await response.json();if(!response.ok||!result.ok)throw Error('blocked');
+  msg.textContent=result.queued?'Добавлено в очередь: '+result.queued+'. Проверьте историю.':'Такой файл уже зарегистрирован для этих получателей.';
+ }catch(e){msg.textContent='Запрос не подтверждён. Перед повтором проверьте историю.';}finally{manualPdfBusy=false;}
+}
+async function manualPdfHistory(){
+ var el=document.getElementById('mpHistory');try{var p=await action({action:'manual_pdf_history'});var states={queued:'В очереди',claimed:'Статус требует проверки',sent:'Отправлено',blocked:'Заблокировано',uncertain:'Не подтверждено'};el.innerHTML=(p.items||[]).map(function(x){return '<div class="row"><div class="row-main">'+esc(x.kind==='test'?'Тест':'Родитель')+' · ученик ID '+esc(x.student)+' · получатель '+esc(x.target)+'<div class="row-sub">'+esc(states[x.state]||x.state)+'</div></div></div>';}).join('')||'<p>История пуста.</p>';}catch(e){el.textContent='История недоступна.';}
+}
 function render(view,d){if(view==='home')renderHome(d);else if(view==='today')renderDay(d,'Сегодня');else if(view==='tomorrow')renderDay(d,'Завтра');else if(view==='students')renderStudents(d);else if(view.indexOf('student:')===0)renderStudentDetail(d);else if(view==='attention')renderAttention(d);else if(view==='payments')renderPayments(d);else if(view==='recordings')renderRecordings(d);else if(view==='probniki')renderProbniki(d);else if(view==='final_homework')renderFinalHomework(d);else if(view==='kulek'||view.indexOf('kulek:')===0)renderKulek(d);}
 async function openView(v){current=v;setNav(['home','today','students'].indexOf(v)>=0?v:'');document.getElementById('app').innerHTML='<div class="loading">Загружаю…</div>';try{var p=await api(v);render(p.view,p.data);try{window.scrollTo(0,0);}catch(_){}}catch(e){await reportClientError('open:'+v,e);document.getElementById('app').innerHTML='<div class="error">Раздел не загрузился. Закрой приложение и открой снова.</div>';}}
-document.addEventListener('visibilitychange',function(){if(!document.hidden&&launch)openView(current);});
+document.addEventListener('visibilitychange',function(){if(!document.hidden&&launch&&current!=='manual_pdf')openView(current);});
 async function boot(){if(!launch){document.getElementById('app').innerHTML='<div class="error">Открой приложение через личную кнопку внутри ЕГЭ БЛИЗКО.</div>';return;}await openView('home');}
 boot();
 </script>
