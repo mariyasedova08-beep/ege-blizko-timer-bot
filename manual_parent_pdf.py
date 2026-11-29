@@ -39,7 +39,14 @@ def recipients(admin, student):
         rows=c.execute("""SELECT DISTINCT p.telegram_user_id FROM parent_links p
           JOIN students s ON s.id=p.student_id
           WHERE s.id=? AND s.active=1 AND p.active=1""",(student,)).fetchall()
-        return sorted({int(r[0]) for r in rows if r[0] and int(r[0])>0})
+        parents=sorted({int(r[0]) for r in rows if r[0] and int(r[0])>0})
+        direct={int(v.strip()) for v in os.getenv("MANUAL_PARENT_PDF_DIRECT_IDS","").split(",") if v.strip()}
+        if student in direct:
+            if parents:
+                raise ValueError("direct exception conflicts with parent links")
+            rows=c.execute("SELECT telegram_user_id FROM students WHERE id=? AND active=1 AND telegram_user_id IS NOT NULL",(student,)).fetchall()
+            return sorted({int(r[0]) for r in rows if r[0] and int(r[0])>0})
+        return parents
 
 def roster(admin):
     return [{"id":r["id"],"name":r["name"]} for r in admin._student_rows()]
