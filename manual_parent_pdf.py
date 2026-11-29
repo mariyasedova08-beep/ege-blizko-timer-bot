@@ -49,6 +49,8 @@ def handle(admin,p):
         return {"ok":False,"error":"disabled"}
     owner=int(admin._admin_id())
     act=p.get("action")
+    if act=="manual_pdf_test_target":
+        return {"ok":True,"targets":[owner]}
     if act=="manual_pdf_roster":
         return {"ok":True,"items":roster(admin)}
     if act=="manual_pdf_history":
